@@ -1,7 +1,8 @@
 'use client';
 
-import { use, Suspense } from 'react';
+import { Suspense } from 'react';
 import Link from 'next/link';
+import { useParams } from 'next/navigation';
 import { ArrowLeft } from 'lucide-react';
 import { categoryService, productService } from '@/services';
 import { useQuickMartStore } from '@/store/useQuickMartStore';
@@ -72,12 +73,9 @@ function CategoryView({ slug }: { slug: string }) {
   );
 }
 
-export default function CategorySlugPage({
-  params,
-}: {
-  params: Promise<{ slug: string }>;
-}) {
-  const { slug } = use(params);
+export default function CategorySlugPage() {
+  const params = useParams<{ slug: string }>();
+  const slug = String(params?.slug ?? '');
   return (
     <Suspense fallback={<NeuSkeleton className="h-80 w-full rounded-[24px]" />}>
       <CategoryView slug={slug} />

@@ -36,14 +36,16 @@ export const warehouseService = {
   },
 
   completePicking(orderId: string, actor: { id: string; role: UserRole }) {
-    // Mark all items picked
-    ordersStorage.update(orderId, (o) => ({
-      ...o,
-      items: o.items.map((item) => ({ ...item, pickedQuantity: item.quantity })),
-    }));
-    return orderService.transitionOrder(orderId, 'PACKING', actor, {
+    const res = orderService.transitionOrder(orderId, 'PACKING', actor, {
       note: 'All items picked and verified',
     });
+    if (res.ok) {
+      ordersStorage.update(orderId, (o) => ({
+        ...o,
+        items: o.items.map((item) => ({ ...item, pickedQuantity: item.quantity })),
+      }));
+    }
+    return res;
   },
 
   completePackingAndReady(orderId: string, actor: { id: string; role: UserRole }) {
@@ -79,9 +81,9 @@ export const warehouseService = {
     if (input.quantity <= 0) {
       return { ok: false, error: 'Transfer quantity must be greater than 0.' };
     }
-    const sourceInv = inventoryStorage
-      .findByProductId(input.productId)
-      .find((r) => r.warehouseId === input.fromWarehouseId);
+    const sourceInv = inventoryService
+      .getAll()
+      .find((r) => r.productId === input.productId && r.warehouseId === input.fromWarehouseId);
     if (!sourceInv || sourceInv.availableQuantity < input.quantity) {
       return {
         ok: false,
@@ -104,7 +106,7 @@ export const warehouseService = {
     if (!trf) return { ok: false, error: 'Transfer not found.' };
     if (trf.status === 'COMPLETED') return { ok: false, error: 'Already completed.' };
 
-    const allInv = inventoryStorage.getAll();
+    const allInv = inventoryService.getAll();
     const src = allInv.find(
       (r) => r.productId === trf.productId && r.warehouseId === trf.fromWarehouseId
     );
@@ -112,14 +114,16 @@ export const warehouseService = {
       return { ok: false, error: 'Insufficient stock in source warehouse to complete transfer.' };
     }
 
-    inventoryService.adjustStock({
+    const outRes = inventoryService.adjustStock({
       inventoryId: src.id,
       quantityDelta: -trf.quantity,
-      type: 'TRANSFER_OUT',
+      type: 'STOCK_TRANSFER_OUT',
       reason: `Transfer ${trf.id} to warehouse ${trf.toWarehouseId}`,
       actorId,
       actorRole: 'WAREHOUSE',
+      operationKey: `trf_out_${trf.id}`,
     });
+    if (!outRes.ok) return { ok: false, error: outRes.error };
 
     const dest = allInv.find(
       (r) => r.productId === trf.productId && r.warehouseId === trf.toWarehouseId
@@ -128,25 +132,43 @@ export const warehouseService = {
       inventoryService.adjustStock({
         inventoryId: dest.id,
         quantityDelta: trf.quantity,
-        type: 'TRANSFER_IN',
+        type: 'STOCK_TRANSFER_IN',
         reason: `Transfer ${trf.id} from warehouse ${trf.fromWarehouseId}`,
         actorId,
         actorRole: 'WAREHOUSE',
+        operationKey: `trf_in_${trf.id}`,
       });
     } else {
+      const now = new Date().toISOString();
       const newRec: InventoryRecord = {
         id: generateId('inv'),
         productId: trf.productId,
         sellerId: src.sellerId,
         warehouseId: trf.toWarehouseId,
+        onHandQuantity: trf.quantity,
         availableQuantity: trf.quantity,
         reservedQuantity: 0,
         reorderThreshold: src.reorderThreshold,
         batchCode: src.batchCode,
         expiryDate: src.expiryDate,
-        updatedAt: new Date().toISOString(),
+        updatedAt: now,
       };
       inventoryStorage.upsert(newRec);
+      inventoryStorage.addMovement({
+        id: generateId('mov'),
+        inventoryId: newRec.id,
+        productId: trf.productId,
+        warehouseId: trf.toWarehouseId,
+        operationKey: `trf_in_${trf.id}`,
+        type: 'STOCK_TRANSFER_IN',
+        quantityDelta: trf.quantity,
+        previousQuantity: 0,
+        newQuantity: trf.quantity,
+        reason: `Transfer ${trf.id} from warehouse ${trf.fromWarehouseId}`,
+        actorId,
+        actorRole: 'WAREHOUSE',
+        createdAt: now,
+      });
       inventoryService.syncProductTotalStock(trf.productId);
     }
 
@@ -160,7 +182,7 @@ export const warehouseService = {
 
   getNearExpiryBatches(withinDays = 21): InventoryRecord[] {
     const cutoff = Date.now() + withinDays * 86400_000;
-    return inventoryStorage
+    return inventoryService
       .getAll()
       .filter((r) => r.expiryDate && new Date(r.expiryDate).getTime() <= cutoff)
       .sort(

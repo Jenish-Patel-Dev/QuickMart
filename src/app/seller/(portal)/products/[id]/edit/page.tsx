@@ -1,8 +1,8 @@
 'use client';
 
-import { use, useState } from 'react';
+import { useState } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { useParams, useRouter } from 'next/navigation';
 import { ArrowLeft, Save } from 'lucide-react';
 import { toast } from 'sonner';
 import { categoryService, productService } from '@/services';
@@ -16,12 +16,9 @@ import {
   NeuTextarea,
 } from '@/components/ui';
 
-export default function SellerEditProductPage({
-  params,
-}: {
-  params: Promise<{ id: string }>;
-}) {
-  const { id } = use(params);
+export default function SellerEditProductPage() {
+  const params = useParams<{ id: string }>();
+  const id = String(params?.id ?? '');
   const router = useRouter();
   const session = useQuickMartStore((s) => s.session);
   const refresh = useQuickMartStore((s) => s.refresh);

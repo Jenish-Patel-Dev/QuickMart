@@ -145,11 +145,12 @@ export default function CheckoutPage() {
       return;
     }
 
+    const selectedAddr = addresses.find((a) => a.id === selectedAddressId);
     setPlacing(true);
     const res = checkoutService.placeOrder({
       customerId: activeSession.userId,
       customerName: activeSession.name,
-      customerPhone: '+91 98765 43210',
+      customerPhone: selectedAddr?.phone,
       addressId: selectedAddressId,
       paymentMethod,
       couponCode: totals.couponCode,

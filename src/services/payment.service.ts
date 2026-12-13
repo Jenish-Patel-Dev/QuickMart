@@ -1,4 +1,5 @@
 import { generateId, ordersStorage, paymentsStorage } from '@/lib/storage';
+import { inventoryService } from './inventory.service';
 import { notificationService } from './notification.service';
 import type { PaymentTransaction, RefundRequest } from '@/types';
 
@@ -20,6 +21,28 @@ export const paymentService = {
     const order = ordersStorage.findById(input.orderId);
     if (!order) return { ok: false, error: 'Order not found.' };
 
+    const existing = paymentsStorage
+      .getRefunds()
+      .find(
+        (r) =>
+          r.orderId === order.id &&
+          (r.status === 'PENDING' || r.status === 'APPROVED' || r.status === 'PROCESSED')
+      );
+    if (existing) {
+      return {
+        ok: false,
+        error: `A refund (${existing.status}) already exists for order ${order.orderNumber}.`,
+      };
+    }
+
+    const requestedAmount = input.amount ?? order.totalAmount;
+    if (requestedAmount <= 0 || requestedAmount > order.totalAmount) {
+      return {
+        ok: false,
+        error: `Refund amount must be between ₹1 and ₹${order.totalAmount}.`,
+      };
+    }
+
     const now = new Date().toISOString();
     const refund: RefundRequest = {
       id: generateId('ref'),
@@ -27,7 +50,7 @@ export const paymentService = {
       orderNumber: order.orderNumber,
       customerId: order.customerId,
       customerName: order.customerName,
-      amount: input.amount ?? order.totalAmount,
+      amount: requestedAmount,
       reason: input.reason,
       type: input.type,
       status: 'PENDING',
@@ -47,7 +70,8 @@ export const paymentService = {
     refundId: string,
     adminId: string,
     adminName: string,
-    note?: string
+    note?: string,
+    options?: { restockReturnedItems?: boolean }
   ): { ok: boolean; error?: string } {
     const refund = paymentsStorage.getRefunds().find((r) => r.id === refundId);
     if (!refund) return { ok: false, error: 'Refund request not found.' };
@@ -55,17 +79,32 @@ export const paymentService = {
       return { ok: false, error: 'Refund already processed.' };
     }
 
+    const order = ordersStorage.findById(refund.orderId);
+    const shouldRestock =
+      Boolean(options?.restockReturnedItems) &&
+      (refund.type === 'RETURN' || refund.type === 'REPLACEMENT');
+
     const now = new Date().toISOString();
     paymentsStorage.updateRefund(refundId, (r) => ({
       ...r,
       status: 'PROCESSED',
+      restockConfirmed: shouldRestock,
       reviewedBy: adminName,
       reviewNote: note ?? 'Approved and processed (Demo Refund)',
       updatedAt: now,
     }));
 
-    const order = ordersStorage.findById(refund.orderId);
     if (order) {
+      if (shouldRestock) {
+        inventoryService.restockReturn(
+          order.items,
+          order.id,
+          order.orderNumber,
+          adminId,
+          'ADMIN'
+        );
+      }
+
       ordersStorage.update(order.id, (o) => ({
         ...o,
         paymentStatus: 'REFUNDED',
@@ -76,9 +115,10 @@ export const paymentService = {
         timeline: [
           ...o.timeline,
           {
+            previousStatus: o.status,
             status: 'REFUNDED',
             label: `Refund Processed (₹${refund.amount})`,
-            note: note ?? 'Demo refund approved by Admin',
+            note: note ?? (shouldRestock ? 'Refund approved & returned items restocked' : 'Demo refund approved by Admin'),
             actorId: adminId,
             actorRole: 'ADMIN',
             timestamp: now,
@@ -117,7 +157,7 @@ export const paymentService = {
       action: 'APPROVE_REFUND',
       entityType: 'REFUND',
       entityId: refundId,
-      details: `Approved ₹${refund.amount} refund for order ${refund.orderNumber}`,
+      details: `Approved ₹${refund.amount} refund for order ${refund.orderNumber}${shouldRestock ? ' (with restock)' : ''}`,
     });
 
     return { ok: true };
@@ -137,6 +177,15 @@ export const paymentService = {
       updatedAt: new Date().toISOString(),
     }));
     if (!updated) return { ok: false, error: 'Refund request not found.' };
+
+    const order = ordersStorage.findById(updated.orderId);
+    if (order && order.paymentStatus === 'REFUND_PENDING') {
+      ordersStorage.update(order.id, (o) => ({
+        ...o,
+        paymentStatus: o.paymentMethod === 'COD' ? 'PENDING' : 'PAID',
+        updatedAt: new Date().toISOString(),
+      }));
+    }
 
     notificationService.logAudit({
       actorId: adminId,

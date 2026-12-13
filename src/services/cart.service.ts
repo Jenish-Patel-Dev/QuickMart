@@ -1,6 +1,7 @@
 import { cartStorage, productsStorage, settingsStorage } from '@/lib/storage';
 import { couponService } from './coupon.service';
-import type { CartState, Product } from '@/types';
+import { productService } from './product.service';
+import type { CartItem, CartState, Product } from '@/types';
 
 export interface CartTotals {
   itemCount: number;
@@ -16,21 +17,29 @@ export interface CartTotals {
   totalAmount: number;
 }
 
+export interface CartValidationResult {
+  valid: boolean;
+  issues: string[];
+  priceChangedNotices: string[];
+  validItems: { product: Product; quantity: number; lineTotal: number }[];
+}
+
 export const cartService = {
   getCart(): CartState {
     return cartStorage.getCart();
   },
 
   addItem(productId: string, quantity = 1): { ok: boolean; cart: CartState; error?: string } {
-    const product = productsStorage.findById(productId);
     const current = cartStorage.getCart();
-    if (!product || !product.isPublished || product.approvalStatus !== 'APPROVED') {
-      return { ok: false, cart: current, error: 'Product is unavailable.' };
+    if (quantity <= 0) {
+      return { ok: false, cart: current, error: 'Quantity must be at least 1.' };
     }
-    if (product.stock <= 0) {
-      return { ok: false, cart: current, error: `${product.name} is out of stock.` };
+    const check = productService.isProductPurchasable(productId);
+    if (!check.ok || !check.product) {
+      return { ok: false, cart: current, error: check.reason ?? 'Product is unavailable.' };
     }
 
+    const product = check.product;
     const existing = current.items.find((i) => i.productId === productId);
     const desiredQty = (existing?.quantity ?? 0) + quantity;
     if (desiredQty > product.stock) {
@@ -41,14 +50,19 @@ export const cartService = {
       };
     }
 
-    const nextItems = existing
-      ? current.items.map((i) => (i.productId === productId ? { ...i, quantity: desiredQty } : i))
+    const nextItems: CartItem[] = existing
+      ? current.items.map((i) =>
+          i.productId === productId
+            ? { ...i, quantity: desiredQty, addedPrice: product.sellingPrice }
+            : i
+        )
       : [
           ...current.items,
           {
             productId,
             sellerId: product.sellerId,
             quantity: desiredQty,
+            addedPrice: product.sellingPrice,
             addedAt: new Date().toISOString(),
           },
         ];
@@ -67,8 +81,11 @@ export const cartService = {
     if (quantity <= 0) {
       return { ok: true, cart: this.removeItem(productId) };
     }
-    const product = productsStorage.findById(productId);
-    if (!product) return { ok: false, cart: current, error: 'Product not found.' };
+    const check = productService.isProductPurchasable(productId);
+    if (!check.ok || !check.product) {
+      return { ok: false, cart: current, error: check.reason ?? 'Product unavailable.' };
+    }
+    const product = check.product;
     if (quantity > product.stock) {
       return {
         ok: false,
@@ -79,7 +96,11 @@ export const cartService = {
 
     const updated: CartState = {
       ...current,
-      items: current.items.map((i) => (i.productId === productId ? { ...i, quantity } : i)),
+      items: current.items.map((i) =>
+        i.productId === productId
+          ? { ...i, quantity, addedPrice: product.sellingPrice }
+          : i
+      ),
       updatedAt: new Date().toISOString(),
     };
     cartStorage.saveCart(updated);
@@ -125,12 +146,51 @@ export const cartService = {
     });
   },
 
+  validateCart(): CartValidationResult {
+    const cart = cartStorage.getCart();
+    const issues: string[] = [];
+    const priceChangedNotices: string[] = [];
+    const validItems: { product: Product; quantity: number; lineTotal: number }[] = [];
+
+    for (const item of cart.items) {
+      const check = productService.isProductPurchasable(item.productId);
+      if (!check.ok || !check.product) {
+        issues.push(check.reason ?? `Product ${item.productId} is unavailable.`);
+        continue;
+      }
+      const product = check.product;
+      if (item.quantity > product.stock) {
+        issues.push(
+          `Only ${product.stock} unit(s) of "${product.name}" remain (you have ${item.quantity} in cart).`
+        );
+        continue;
+      }
+      if (typeof item.addedPrice === 'number' && item.addedPrice !== product.sellingPrice) {
+        priceChangedNotices.push(
+          `Price of "${product.name}" updated from ₹${item.addedPrice} to ₹${product.sellingPrice}.`
+        );
+      }
+      validItems.push({
+        product,
+        quantity: item.quantity,
+        lineTotal: product.sellingPrice * item.quantity,
+      });
+    }
+
+    return {
+      valid: issues.length === 0 && validItems.length > 0,
+      issues,
+      priceChangedNotices,
+      validItems,
+    };
+  },
+
   getDetailedItems(): { product: Product; quantity: number; lineTotal: number }[] {
     const cart = cartStorage.getCart();
     const out: { product: Product; quantity: number; lineTotal: number }[] = [];
     for (const item of cart.items) {
       const product = productsStorage.findById(item.productId);
-      if (product) {
+      if (product && !product.isArchived) {
         out.push({
           product,
           quantity: item.quantity,

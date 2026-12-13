@@ -1,6 +1,7 @@
 import {
   generateId,
   ordersStorage,
+  paymentsStorage,
   sellersStorage,
   usersStorage,
 } from '@/lib/storage';
@@ -122,24 +123,40 @@ export const sellerService = {
     const seller = sellersStorage.findById(sellerId);
     const rate = seller?.commissionRate ?? 12;
     const orders = ordersStorage.getAll().filter((o) => o.sellerIds.includes(sellerId));
+    const processedRefunds = paymentsStorage
+      .getRefunds()
+      .filter((r) => r.status === 'PROCESSED' || r.status === 'APPROVED');
 
     let grossSales = 0;
-    let refundDeductions = 0;
+    let cancelledOrRefundedOrderValue = 0;
+    let goodwillOrPartialDeductions = 0;
 
     for (const ord of orders) {
       const sellerLineTotal = ord.items
         .filter((i) => i.sellerId === sellerId)
         .reduce((s, i) => s + i.lineTotal, 0);
+      const sellerFulfillment = ord.sellerFulfillments?.[sellerId];
 
-      if (ord.status === 'CANCELLED' || ord.status === 'REFUNDED') {
-        refundDeductions += sellerLineTotal;
+      if (
+        ord.status === 'CANCELLED' ||
+        ord.status === 'REFUNDED' ||
+        sellerFulfillment?.status === 'CANCELLED'
+      ) {
+        cancelledOrRefundedOrderValue += sellerLineTotal;
       } else {
         grossSales += sellerLineTotal;
+        const orderRefunds = processedRefunds.filter((r) => r.orderId === ord.id);
+        for (const ref of orderRefunds) {
+          const shareRatio = ord.subtotal > 0 ? sellerLineTotal / ord.subtotal : 0;
+          goodwillOrPartialDeductions += Math.round(ref.amount * shareRatio);
+        }
       }
     }
 
-    const commissionAmount = Math.round((grossSales * rate) / 100);
-    const netEarnings = Math.max(0, grossSales - commissionAmount);
+    const commissionBase = Math.max(0, grossSales - goodwillOrPartialDeductions);
+    const commissionAmount = Math.round((commissionBase * rate) / 100);
+    const netEarnings = Math.max(0, commissionBase - commissionAmount);
+    const refundDeductions = cancelledOrRefundedOrderValue + goodwillOrPartialDeductions;
 
     const payouts = sellersStorage.getPayouts().filter((p) => p.sellerId === sellerId);
     const paidPayout = payouts

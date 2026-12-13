@@ -1,13 +1,14 @@
 import {
   categoriesStorage,
   generateId,
-  inventoryStorage,
+  ordersStorage,
   productsStorage,
   reviewsStorage,
   sellersStorage,
 } from '@/lib/storage';
 import { createProductSvg } from '@/lib/seed/productArt';
 import { slugify } from '@/lib/utils/format';
+import { inventoryService } from './inventory.service';
 import { notificationService } from './notification.service';
 import type { Product, ProductApprovalStatus, ProductReview } from '@/types';
 
@@ -26,14 +27,16 @@ export interface ProductQueryOptions {
 }
 
 export const productService = {
-  getAllRaw(): Product[] {
-    return productsStorage.getAll();
+  getAllRaw(includeArchived = false): Product[] {
+    const all = productsStorage.getAll();
+    return includeArchived ? all : all.filter((p) => !p.isArchived);
   },
 
   getBuyerCatalog(): Product[] {
     const sellers = new Map(sellersStorage.getAll().map((s) => [s.id, s]));
     const categories = new Map(categoriesStorage.getAll().map((c) => [c.id, c]));
     return productsStorage.getAll().filter((p) => {
+      if (p.isArchived) return false;
       const seller = sellers.get(p.sellerId);
       const cat = categories.get(p.categoryId);
       return (
@@ -43,6 +46,28 @@ export const productService = {
         (!cat || cat.isActive)
       );
     });
+  },
+
+  isProductPurchasable(productId: string): { ok: boolean; product?: Product; reason?: string } {
+    const product = productsStorage.findById(productId);
+    if (!product || product.isArchived) {
+      return { ok: false, reason: 'Product is no longer available.' };
+    }
+    if (product.approvalStatus !== 'APPROVED' || !product.isPublished) {
+      return { ok: false, product, reason: `"${product.name}" is currently unpublished.` };
+    }
+    const seller = sellersStorage.findById(product.sellerId);
+    if (seller && (seller.approvalStatus !== 'APPROVED' || !seller.storeActive)) {
+      return { ok: false, product, reason: `Seller "${seller.storeName}" is currently inactive.` };
+    }
+    const category = categoriesStorage.findById(product.categoryId);
+    if (category && !category.isActive) {
+      return { ok: false, product, reason: `Category "${category.name}" is inactive.` };
+    }
+    if (product.stock <= 0) {
+      return { ok: false, product, reason: `"${product.name}" is out of stock.` };
+    }
+    return { ok: true, product };
   },
 
   queryBuyerCatalog(opts: ProductQueryOptions = {}) {
@@ -108,12 +133,15 @@ export const productService = {
     return { items: sliced, total, page, pageSize, totalPages };
   },
 
-  getBySeller(sellerId: string): Product[] {
-    return productsStorage.getAll().filter((p) => p.sellerId === sellerId);
+  getBySeller(sellerId: string, includeArchived = false): Product[] {
+    return productsStorage
+      .getAll()
+      .filter((p) => p.sellerId === sellerId && (includeArchived || !p.isArchived));
   },
 
   getBySlug(slug: string): Product | undefined {
-    return productsStorage.findBySlug(slug);
+    const found = productsStorage.findBySlug(slug);
+    return found && !found.isArchived ? found : undefined;
   },
 
   getById(id: string): Product | undefined {
@@ -136,8 +164,13 @@ export const productService = {
     sellerId: string,
     autoApprove = false
   ): Product {
+    if (input.mrp <= 0 || input.sellingPrice < 0 || input.sellingPrice > input.mrp) {
+      throw new Error('Invalid product pricing: MRP must be positive and selling price <= MRP.');
+    }
+
     const now = new Date().toISOString();
     const id = generateId('prd');
+    const initialStock = Math.max(0, Math.floor(input.stock));
     const discountPercent = Math.max(
       0,
       Math.round(((input.mrp - input.sellingPrice) / input.mrp) * 100)
@@ -168,9 +201,11 @@ export const productService = {
       unit: input.unit.trim(),
       rating: 4.5,
       reviewCount: 0,
-      stock: Math.max(0, Math.floor(input.stock)),
+      stock: initialStock,
       approvalStatus: autoApprove ? 'APPROVED' : 'PENDING_APPROVAL',
+      status: autoApprove ? (initialStock > 0 ? 'ACTIVE' : 'OUT_OF_STOCK') : 'PENDING_APPROVAL',
       isPublished: autoApprove,
+      isArchived: false,
       tags: [input.brand.trim().toLowerCase()],
       createdAt: now,
       updatedAt: now,
@@ -178,29 +213,27 @@ export const productService = {
 
     productsStorage.upsert(product);
 
-    inventoryStorage.upsert({
-      id: `inv_${id}`,
+    const seller = sellersStorage.findById(sellerId);
+    inventoryService.initializeProductStock({
       productId: id,
       sellerId,
       warehouseId: 'wh_1',
-      availableQuantity: product.stock,
-      reservedQuantity: 0,
-      reorderThreshold: 12,
-      batchCode: `BTH-${id.slice(-4).toUpperCase()}`,
-      updatedAt: now,
+      initialQuantity: initialStock,
+      actorId: seller?.userId ?? sellerId,
+      actorRole: autoApprove ? 'ADMIN' : 'SELLER',
     });
 
     if (!autoApprove) {
       notificationService.notify({
         recipientRole: 'ADMIN',
         title: 'New Product Submitted for Approval',
-        message: `"${product.name}" (${product.sku}) was submitted by seller and awaits review.`,
+        message: `"${product.name}" (${product.sku}) was submitted by ${seller?.storeName ?? 'Seller'} and awaits review.`,
         type: 'APPROVAL',
         linkUrl: '/admin/products',
       });
     }
 
-    return product;
+    return productsStorage.findById(id) ?? product;
   },
 
   updateProduct(
@@ -223,7 +256,8 @@ export const productService = {
         | 'isTrending'
       >
     >,
-    ownerSellerId?: string
+    ownerSellerId?: string,
+    actor?: { id: string; role: 'ADMIN' | 'SELLER' }
   ): { ok: boolean; product?: Product; error?: string } {
     const existing = productsStorage.findById(id);
     if (!existing) return { ok: false, error: 'Product not found.' };
@@ -233,33 +267,52 @@ export const productService = {
 
     const mrp = patch.mrp ?? existing.mrp;
     const sellingPrice = patch.sellingPrice ?? existing.sellingPrice;
+    if (mrp <= 0 || sellingPrice < 0) {
+      return { ok: false, error: 'Prices must be valid non-negative numbers.' };
+    }
     if (sellingPrice > mrp) {
       return { ok: false, error: 'Selling price cannot exceed MRP.' };
     }
     const discountPercent = Math.max(0, Math.round(((mrp - sellingPrice) / mrp) * 100));
 
-    const updated = productsStorage.update(id, (p) => ({
-      ...p,
-      ...patch,
-      mrp,
-      sellingPrice,
-      discountPercent,
-      stock: patch.stock !== undefined ? Math.max(0, Math.floor(patch.stock)) : p.stock,
-      updatedAt: new Date().toISOString(),
-    }));
+    const updated = productsStorage.update(id, (p) => {
+      const nextPublished = patch.isPublished ?? p.isPublished;
+      const nextStatus =
+        p.isArchived
+          ? 'ARCHIVED'
+          : p.approvalStatus !== 'APPROVED'
+            ? p.approvalStatus
+            : p.stock === 0
+              ? 'OUT_OF_STOCK'
+              : nextPublished
+                ? 'ACTIVE'
+                : 'INACTIVE';
+
+      return {
+        ...p,
+        ...patch,
+        mrp,
+        sellingPrice,
+        discountPercent,
+        status: nextStatus,
+        updatedAt: new Date().toISOString(),
+      };
+    });
 
     if (updated && patch.stock !== undefined) {
-      const invRecords = inventoryStorage.findByProductId(id);
-      if (invRecords[0]) {
-        inventoryStorage.update(invRecords[0].id, (r) => ({
-          ...r,
-          availableQuantity: updated.stock,
-          updatedAt: new Date().toISOString(),
-        }));
+      const stockRes = inventoryService.setAvailableStock({
+        productId: id,
+        targetAvailable: patch.stock,
+        actorId: actor?.id ?? ownerSellerId ?? existing.sellerId,
+        actorRole: actor?.role ?? (ownerSellerId ? 'SELLER' : 'ADMIN'),
+        reason: `Stock edited via ${ownerSellerId ? 'Seller' : 'Admin'} product form`,
+      });
+      if (!stockRes.ok) {
+        return { ok: false, error: stockRes.error };
       }
     }
 
-    return updated ? { ok: true, product: updated } : { ok: false, error: 'Update failed.' };
+    return { ok: true, product: productsStorage.findById(id) ?? updated ?? existing };
   },
 
   setApprovalStatus(
@@ -272,13 +325,21 @@ export const productService = {
     const updated = productsStorage.update(id, (p) => ({
       ...p,
       approvalStatus: status,
+      status:
+        status === 'APPROVED'
+          ? p.stock > 0
+            ? 'ACTIVE'
+            : 'OUT_OF_STOCK'
+          : status,
       rejectionReason: status === 'REJECTED' ? rejectionReason : undefined,
-      isPublished: status === 'APPROVED' ? true : false,
+      isPublished: status === 'APPROVED',
       updatedAt: new Date().toISOString(),
     }));
 
     if (updated) {
+      const seller = sellersStorage.findById(updated.sellerId);
       notificationService.notify({
+        recipientUserId: seller?.userId,
         recipientRole: 'SELLER',
         title: `Product ${status === 'APPROVED' ? 'Approved' : 'Updated'}`,
         message: `"${updated.name}" status changed to ${status}.`,
@@ -298,14 +359,34 @@ export const productService = {
     return updated;
   },
 
-  deleteProduct(id: string, ownerSellerId?: string): { ok: boolean; error?: string } {
+  deleteProduct(
+    id: string,
+    ownerSellerId?: string
+  ): { ok: boolean; archived?: boolean; error?: string } {
     const existing = productsStorage.findById(id);
     if (!existing) return { ok: false, error: 'Product not found.' };
     if (ownerSellerId && existing.sellerId !== ownerSellerId) {
       return { ok: false, error: 'Unauthorized: Cannot delete another seller’s product.' };
     }
+
+    const hasOrders = ordersStorage
+      .getAll()
+      .some((o) => o.items.some((item) => item.productId === id));
+
+    if (hasOrders) {
+      // Preserve historical order references by archiving instead of hard-deleting
+      productsStorage.update(id, (p) => ({
+        ...p,
+        isArchived: true,
+        isPublished: false,
+        status: 'ARCHIVED',
+        updatedAt: new Date().toISOString(),
+      }));
+      return { ok: true, archived: true };
+    }
+
     productsStorage.delete(id);
-    return { ok: true };
+    return { ok: true, archived: false };
   },
 
   getReviews(productId: string): ProductReview[] {

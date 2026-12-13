@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ShieldCheck } from 'lucide-react';
 import { toast } from 'sonner';
 import { sellerService } from '@/services';
@@ -9,6 +9,8 @@ import { NeuBadge, NeuButton, NeuCard, NeuInput } from '@/components/ui';
 
 export default function SellerOnboardingPage() {
   const session = useQuickMartStore((s) => s.session);
+  const hydrated = useQuickMartStore((s) => s.hydrated);
+  const revision = useQuickMartStore((s) => s.revision);
   const refresh = useQuickMartStore((s) => s.refresh);
   const sellerId = session?.sellerId ?? 'sel_1';
   const seller = sellerService.getById(sellerId);
@@ -22,6 +24,21 @@ export default function SellerOnboardingPage() {
     city: seller?.city ?? '',
     pincode: seller?.pincode ?? '',
   });
+
+  useEffect(() => {
+    const fresh = sellerService.getById(sellerId);
+    if (fresh) {
+      setForm({
+        storeName: fresh.storeName,
+        businessType: fresh.businessType,
+        gstDemoNumber: fresh.gstDemoNumber,
+        panDemoNumber: fresh.panDemoNumber,
+        address: fresh.address,
+        city: fresh.city,
+        pincode: fresh.pincode,
+      });
+    }
+  }, [hydrated, revision, sellerId]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();

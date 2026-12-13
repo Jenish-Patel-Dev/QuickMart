@@ -18,6 +18,16 @@ export type ProductApprovalStatus =
   | 'APPROVED'
   | 'REJECTED';
 
+export type ProductLifecycleStatus =
+  | 'DRAFT'
+  | 'PENDING_APPROVAL'
+  | 'APPROVED'
+  | 'REJECTED'
+  | 'ACTIVE'
+  | 'INACTIVE'
+  | 'OUT_OF_STOCK'
+  | 'ARCHIVED';
+
 export interface Product {
   id: string;
   name: string;
@@ -36,8 +46,10 @@ export interface Product {
   reviewCount: number;
   stock: number;
   approvalStatus: ProductApprovalStatus;
+  status?: ProductLifecycleStatus;
   rejectionReason?: string;
   isPublished: boolean;
+  isArchived?: boolean;
   isFeatured?: boolean;
   isTrending?: boolean;
   isDeal?: boolean;

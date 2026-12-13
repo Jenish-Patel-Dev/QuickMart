@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Save } from 'lucide-react';
 import { toast } from 'sonner';
 import { sellerService } from '@/services';
@@ -10,6 +10,8 @@ import { NeuButton, NeuCard, NeuInput } from '@/components/ui';
 
 export default function SellerSettingsPage() {
   const session = useQuickMartStore((s) => s.session);
+  const hydrated = useQuickMartStore((s) => s.hydrated);
+  const revision = useQuickMartStore((s) => s.revision);
   const refresh = useQuickMartStore((s) => s.refresh);
   const sellerId = session?.sellerId ?? 'sel_1';
   const seller = sellerService.getById(sellerId);
@@ -23,6 +25,21 @@ export default function SellerSettingsPage() {
     city: seller?.city ?? '',
     pincode: seller?.pincode ?? '',
   });
+
+  useEffect(() => {
+    const fresh = sellerService.getById(sellerId);
+    if (fresh) {
+      setForm({
+        storeName: fresh.storeName,
+        ownerName: fresh.ownerName,
+        phone: fresh.phone,
+        businessType: fresh.businessType,
+        address: fresh.address,
+        city: fresh.city,
+        pincode: fresh.pincode,
+      });
+    }
+  }, [hydrated, revision, sellerId]);
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();

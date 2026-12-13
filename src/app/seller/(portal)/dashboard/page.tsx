@@ -35,7 +35,7 @@ export default function SellerDashboardPage() {
     .filter((p) => p.stock <= 12)
     .slice(0, 5);
   const topProducts = analyticsService.getTopSellingProducts(sellerId);
-  const chartData = analyticsService.getRevenueSeries();
+  const chartData = analyticsService.getRevenueSeries({ sellerId });
 
   return (
     <div className="space-y-6">
@@ -104,7 +104,7 @@ export default function SellerDashboardPage() {
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         <div className="lg:col-span-8">
-          <RevenueAreaChart title="Marketplace Revenue Trend" data={chartData} />
+          <RevenueAreaChart title="Your Store Revenue Trend" data={chartData} />
         </div>
 
         <div className="lg:col-span-4">

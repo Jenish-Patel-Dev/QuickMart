@@ -23,11 +23,18 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         refresh();
       }
     };
+
+    const onLocalChange = () => {
+      refresh();
+    };
+
     window.addEventListener('storage', onStorage);
+    window.addEventListener('quickmart:local-change', onLocalChange);
 
     return () => {
       unsubErr();
       window.removeEventListener('storage', onStorage);
+      window.removeEventListener('quickmart:local-change', onLocalChange);
     };
   }, [hydrate, refresh]);
 

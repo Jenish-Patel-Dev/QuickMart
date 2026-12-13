@@ -8,6 +8,7 @@ import { formatDateTime, formatINR } from '@/lib/utils/format';
 import { useQuickMartStore } from '@/store/useQuickMartStore';
 import {
   EmptyState,
+  NeuBadge,
   NeuButton,
   NeuCard,
   NeuModal,
@@ -15,7 +16,7 @@ import {
   NeuTextarea,
   OrderStatusBadge,
 } from '@/components/ui';
-import type { Order, OrderStatus } from '@/types';
+import type { Order, SellerFulfillmentStatus } from '@/types';
 
 export default function SellerOrdersPage() {
   const session = useQuickMartStore((s) => s.session);
@@ -31,25 +32,46 @@ export default function SellerOrdersPage() {
   const sellerId = session?.sellerId ?? 'sel_1';
   const orders = orderService.getBySeller(sellerId);
 
+  const getGroupStatus = (o: Order): SellerFulfillmentStatus => {
+    const grp = o.sellerFulfillments?.[sellerId]?.status;
+    if (grp) return grp;
+    if (o.status === 'CANCELLED') return 'CANCELLED';
+    if (['READY_FOR_PICKUP', 'ASSIGNED', 'PICKED_UP', 'OUT_FOR_DELIVERY', 'DELIVERED'].includes(o.status)) return 'READY';
+    if (['PROCESSING', 'PICKING', 'PACKING'].includes(o.status)) return 'PREPARING';
+    if (o.status === 'ACCEPTED') return 'ACCEPTED';
+    return 'PENDING';
+  };
+
   const filtered = orders.filter((o) => {
-    if (tab === 'NEW') return ['PENDING', 'CONFIRMED'].includes(o.status);
-    if (tab === 'ACTIVE') return ['ACCEPTED', 'PROCESSING', 'PICKING', 'PACKING', 'READY_FOR_PICKUP'].includes(o.status);
+    const grpStatus = getGroupStatus(o);
+    if (tab === 'NEW') return grpStatus === 'PENDING' && o.status !== 'CANCELLED';
+    if (tab === 'ACTIVE') return ['ACCEPTED', 'PREPARING', 'READY'].includes(grpStatus) && o.status !== 'DELIVERED';
     if (tab === 'DELIVERED') return o.status === 'DELIVERED';
-    if (tab === 'CANCELLED') return o.status === 'CANCELLED';
+    if (tab === 'CANCELLED') return grpStatus === 'CANCELLED' || o.status === 'CANCELLED';
     return true;
   });
 
-  const handleTransition = (orderId: string, nextStatus: OrderStatus, note?: string) => {
-    const res = orderService.transitionOrder(
+  const handleFulfillment = (
+    orderId: string,
+    nextSellerStatus: SellerFulfillmentStatus,
+    note?: string
+  ) => {
+    const res = orderService.updateSellerFulfillment(
       orderId,
-      nextStatus,
-      { id: session?.userId ?? 'usr_seller_1', role: 'SELLER', name: session?.name },
-      { note }
+      sellerId,
+      nextSellerStatus,
+      {
+        id: session?.userId ?? 'usr_seller_1',
+        role: 'SELLER',
+        sellerId,
+        name: session?.name,
+      },
+      note
     );
     if (!res.ok) toast.error(res.error);
     else {
       refresh();
-      toast.success(`Order updated to ${nextStatus.replace(/_/g, ' ')}`);
+      toast.success(`Your fulfillment updated to ${nextSellerStatus}`);
     }
   };
 
@@ -59,7 +81,7 @@ export default function SellerOrdersPage() {
         <div>
           <h2 className="text-2xl font-extrabold text-[var(--qm-text)]">Seller Orders</h2>
           <p className="text-sm text-[var(--qm-text-muted)]">
-            Accept incoming orders and hand them over to Dark Store picking.
+            Manage only your store&apos;s items and fulfillment status per parent order.
           </p>
         </div>
 
@@ -68,7 +90,11 @@ export default function SellerOrdersPage() {
           onChange={setTab}
           tabs={[
             { id: 'ALL', label: 'All', badge: orders.length },
-            { id: 'NEW', label: 'New', badge: orders.filter((o) => ['PENDING', 'CONFIRMED'].includes(o.status)).length },
+            {
+              id: 'NEW',
+              label: 'New',
+              badge: orders.filter((o) => getGroupStatus(o) === 'PENDING' && o.status !== 'CANCELLED').length,
+            },
             { id: 'ACTIVE', label: 'In Progress' },
             { id: 'DELIVERED', label: 'Completed' },
             { id: 'CANCELLED', label: 'Cancelled' },
@@ -86,14 +112,18 @@ export default function SellerOrdersPage() {
           {filtered.map((order) => {
             const sellerItems = order.items.filter((i) => i.sellerId === sellerId);
             const sellerSubtotal = sellerItems.reduce((s, i) => s + i.lineTotal, 0);
+            const grpStatus = getGroupStatus(order);
 
             return (
               <NeuCard key={order.id} variant="raised-sm" padding="md" className="space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[var(--qm-border-subtle)]">
                   <div>
-                    <div className="flex items-center gap-2.5">
+                    <div className="flex flex-wrap items-center gap-2">
                       <span className="font-mono font-extrabold text-sm">{order.orderNumber}</span>
                       <OrderStatusBadge status={order.status} />
+                      <NeuBadge tone={grpStatus === 'CANCELLED' ? 'danger' : 'info'}>
+                        Your Group: {grpStatus}
+                      </NeuBadge>
                     </div>
                     <p className="text-xs text-[var(--qm-text-muted)] mt-0.5">
                       Customer: {order.customerName} · {formatDateTime(order.createdAt)}
@@ -119,7 +149,7 @@ export default function SellerOrdersPage() {
                 </div>
 
                 <div className="flex flex-wrap items-center justify-end gap-2.5 pt-2">
-                  {order.status === 'CONFIRMED' && (
+                  {grpStatus === 'PENDING' && order.status !== 'CANCELLED' && (
                     <>
                       <NeuButton
                         size="sm"
@@ -134,29 +164,29 @@ export default function SellerOrdersPage() {
                       <NeuButton
                         size="sm"
                         variant="primary"
-                        onClick={() => handleTransition(order.id, 'ACCEPTED', 'Accepted by Seller')}
+                        onClick={() => handleFulfillment(order.id, 'ACCEPTED', 'Accepted by Seller')}
                       >
                         <Check className="h-3.5 w-3.5" /> Accept Order
                       </NeuButton>
                     </>
                   )}
-                  {order.status === 'ACCEPTED' && (
+                  {grpStatus === 'ACCEPTED' && (
                     <NeuButton
                       size="sm"
                       variant="primary"
                       onClick={() =>
-                        handleTransition(order.id, 'PROCESSING', 'Seller preparing order')
+                        handleFulfillment(order.id, 'PREPARING', 'Seller preparing order items')
                       }
                     >
                       <PackageCheck className="h-3.5 w-3.5" /> Mark Preparing
                     </NeuButton>
                   )}
-                  {(order.status === 'ACCEPTED' || order.status === 'PROCESSING') && (
+                  {(grpStatus === 'ACCEPTED' || grpStatus === 'PREPARING') && (
                     <NeuButton
                       size="sm"
                       variant="secondary"
                       onClick={() =>
-                        handleTransition(order.id, 'PICKING', 'Handed over to Dark Store picking')
+                        handleFulfillment(order.id, 'READY', 'Handed over to Dark Store picking')
                       }
                     >
                       Send to Warehouse Picking
@@ -172,7 +202,7 @@ export default function SellerOrdersPage() {
       <NeuModal
         open={Boolean(rejectOrder)}
         onClose={() => setRejectOrder(null)}
-        title={`Reject Order ${rejectOrder?.orderNumber ?? ''}`}
+        title={`Reject Seller Items — ${rejectOrder?.orderNumber ?? ''}`}
       >
         <div className="space-y-4">
           <NeuTextarea
@@ -189,21 +219,12 @@ export default function SellerOrdersPage() {
               variant="danger"
               onClick={() => {
                 if (!rejectOrder) return;
-                const res = orderService.transitionOrder(
+                handleFulfillment(
                   rejectOrder.id,
                   'CANCELLED',
-                  { id: session?.userId ?? 'usr_seller_1', role: 'SELLER' },
-                  {
-                    cancellationReason: rejectReason.trim() || 'Rejected by Seller',
-                    note: `Rejected by Seller: ${rejectReason.trim() || 'Out of stock'}`,
-                  }
+                  rejectReason.trim() || 'Rejected by Seller'
                 );
-                if (!res.ok) toast.error(res.error);
-                else {
-                  setRejectOrder(null);
-                  refresh();
-                  toast.success('Order cancelled and stock released.');
-                }
+                setRejectOrder(null);
               }}
             >
               Confirm Reject

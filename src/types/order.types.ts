@@ -5,6 +5,7 @@ export interface CartItem {
   productId: string;
   sellerId: string;
   quantity: number;
+  addedPrice?: number;
   addedAt: string;
 }
 
@@ -50,6 +51,22 @@ export type OrderStatus =
   | 'REFUND_PENDING'
   | 'REFUNDED';
 
+export type SellerFulfillmentStatus =
+  | 'PENDING'
+  | 'ACCEPTED'
+  | 'PREPARING'
+  | 'READY'
+  | 'CANCELLED';
+
+export interface SellerFulfillmentGroup {
+  sellerId: string;
+  sellerName: string;
+  status: SellerFulfillmentStatus;
+  subtotal: number;
+  note?: string;
+  updatedAt: string;
+}
+
 export type DemoPaymentMethod = 'UPI_DEMO' | 'CARD_DEMO' | 'NETBANKING_DEMO' | 'COD';
 export type PaymentStatus = 'PENDING' | 'PAID' | 'FAILED' | 'REFUND_PENDING' | 'REFUNDED';
 
@@ -58,6 +75,7 @@ export interface OrderItem {
   productName: string;
   productSlug: string;
   productImage: string;
+  sku?: string;
   unit: string;
   sellerId: string;
   sellerName: string;
@@ -69,6 +87,7 @@ export interface OrderItem {
 }
 
 export interface OrderTimelineEvent {
+  previousStatus?: OrderStatus;
   status: OrderStatus;
   label: string;
   note?: string;
@@ -86,6 +105,7 @@ export interface Order {
   deliveryAddress: Address;
   warehouseId: string;
   sellerIds: string[];
+  sellerFulfillments?: Record<string, SellerFulfillmentGroup>;
   items: OrderItem[];
   subtotal: number;
   productSavings: number;
@@ -131,6 +151,7 @@ export interface RefundRequest {
   reason: string;
   type: 'CANCELLATION' | 'RETURN' | 'REPLACEMENT' | 'SUPPORT_GOODWILL';
   status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'PROCESSED';
+  restockConfirmed?: boolean;
   reviewedBy?: string;
   reviewNote?: string;
   createdAt: string;

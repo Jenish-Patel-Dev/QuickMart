@@ -1,4 +1,4 @@
-export const STORAGE_VERSION = '1.0.0';
+export const STORAGE_VERSION = '1.1.0';
 
 export const STORAGE_KEYS = {
   APP_VERSION: 'quickmart_app_version',

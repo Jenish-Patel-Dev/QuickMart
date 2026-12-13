@@ -56,7 +56,28 @@ export default function AdminRefundsPage() {
             header: 'Actions',
             render: (r) =>
               r.status === 'PENDING' ? (
-                <div className="flex gap-2 justify-end">
+                <div className="flex flex-wrap gap-2 justify-end">
+                  {(r.type === 'RETURN' || r.type === 'REPLACEMENT') && (
+                    <NeuButton
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => {
+                        const res = paymentService.approveRefund(
+                          r.id,
+                          session?.userId ?? 'usr_admin_1',
+                          session?.name ?? 'Admin',
+                          'Approved with inventory restock',
+                          { restockReturnedItems: true }
+                        );
+                        if (res.ok) {
+                          refresh();
+                          toast.success(`Approved & restocked items for ${r.orderNumber}`);
+                        } else toast.error(res.error);
+                      }}
+                    >
+                      <Check className="h-3.5 w-3.5" /> Approve &amp; Restock
+                    </NeuButton>
+                  )}
                   <NeuButton
                     size="sm"
                     variant="primary"

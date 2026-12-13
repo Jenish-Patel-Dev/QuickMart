@@ -57,6 +57,9 @@ export const deliveryService = {
     const partner = deliveryStorage.findById(partnerId);
     const order = ordersStorage.findById(orderId);
     if (!partner || !order) return { ok: false, error: 'Order or partner not found.' };
+    if (partner.approvalStatus !== 'APPROVED') {
+      return { ok: false, error: 'Your delivery partner account must be approved.' };
+    }
 
     if (order.status === 'READY_FOR_PICKUP') {
       return this.assignOrderToPartner(orderId, partnerId, {
@@ -65,13 +68,22 @@ export const deliveryService = {
       });
     }
 
+    if (order.deliveryPartnerId && order.deliveryPartnerId !== partnerId) {
+      return { ok: false, error: 'This task is assigned to another delivery partner.' };
+    }
+
     deliveryStorage.update(partnerId, (p) => ({ ...p, activeOrderId: orderId }));
     return { ok: true };
   },
 
   rejectTask(orderId: string, partnerId: string, reason: string): { ok: boolean; error?: string } {
     const partner = deliveryStorage.findById(partnerId);
-    if (!partner) return { ok: false, error: 'Partner not found.' };
+    const order = ordersStorage.findById(orderId);
+    if (!partner || !order) return { ok: false, error: 'Order or partner not found.' };
+    if (order.deliveryPartnerId && order.deliveryPartnerId !== partnerId) {
+      return { ok: false, error: 'Unauthorized: Order is not assigned to you.' };
+    }
+
     const res = orderService.transitionOrder(
       orderId,
       'READY_FOR_PICKUP',
@@ -89,7 +101,12 @@ export const deliveryService = {
 
   confirmPickup(orderId: string, partnerId: string): { ok: boolean; error?: string } {
     const partner = deliveryStorage.findById(partnerId);
-    if (!partner) return { ok: false, error: 'Partner not found.' };
+    const order = ordersStorage.findById(orderId);
+    if (!partner || !order) return { ok: false, error: 'Order or partner not found.' };
+    if (order.deliveryPartnerId !== partnerId) {
+      return { ok: false, error: 'Unauthorized: You are not assigned to this order.' };
+    }
+
     const res = orderService.transitionOrder(
       orderId,
       'PICKED_UP',
@@ -101,7 +118,12 @@ export const deliveryService = {
 
   markOutForDelivery(orderId: string, partnerId: string): { ok: boolean; error?: string } {
     const partner = deliveryStorage.findById(partnerId);
-    if (!partner) return { ok: false, error: 'Partner not found.' };
+    const order = ordersStorage.findById(orderId);
+    if (!partner || !order) return { ok: false, error: 'Order or partner not found.' };
+    if (order.deliveryPartnerId !== partnerId) {
+      return { ok: false, error: 'Unauthorized: You are not assigned to this order.' };
+    }
+
     const res = orderService.transitionOrder(
       orderId,
       'OUT_FOR_DELIVERY',
@@ -119,6 +141,12 @@ export const deliveryService = {
     const partner = deliveryStorage.findById(partnerId);
     const order = ordersStorage.findById(orderId);
     if (!partner || !order) return { ok: false, error: 'Order or partner not found.' };
+    if (order.deliveryPartnerId !== partnerId) {
+      return { ok: false, error: 'Unauthorized: You are not assigned to this order.' };
+    }
+    if (order.status !== 'OUT_FOR_DELIVERY') {
+      return { ok: false, error: `Cannot complete delivery from status ${order.status}.` };
+    }
 
     if (otpInput.trim() !== order.deliveryOtpDemo) {
       return {

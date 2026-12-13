@@ -62,6 +62,16 @@ export function getItem<T>(key: string, fallback: T): StorageResult<T> {
   }
 }
 
+function emitLocalChange(key: string) {
+  if (!isBrowser()) return;
+  if (!key.startsWith('quickmart_') || key.startsWith('quickmart_corrupted_backup_')) return;
+  try {
+    window.dispatchEvent(new CustomEvent('quickmart:local-change', { detail: { key } }));
+  } catch {
+    // ignore event dispatch errors in restricted environments
+  }
+}
+
 export function setItem<T>(key: string, value: T): StorageResult<void> {
   if (!isBrowser()) {
     return { ok: true, data: undefined };
@@ -70,6 +80,7 @@ export function setItem<T>(key: string, value: T): StorageResult<void> {
   try {
     const serialized = JSON.stringify(value);
     window.localStorage.setItem(key, serialized);
+    emitLocalChange(key);
     return { ok: true, data: undefined };
   } catch (err) {
     const isQuota =
@@ -87,6 +98,7 @@ export function removeItem(key: string): void {
   if (!isBrowser()) return;
   try {
     window.localStorage.removeItem(key);
+    emitLocalChange(key);
   } catch {
     // ignore
   }
@@ -148,7 +160,64 @@ export function migrateLocalData(): void {
   if (!currentVersion) return;
 
   if (currentVersion !== STORAGE_VERSION) {
-    // Future schema migrations preserve existing user records while bumping version
+    // Backfill onHandQuantity on existing inventory records without overwriting user stock
+    const invRes = getItem<Array<Record<string, unknown>>>(STORAGE_KEYS.INVENTORY, []);
+    if (invRes.ok && Array.isArray(invRes.data)) {
+      let changed = false;
+      const migratedInv = invRes.data.map((r) => {
+        if (typeof r.onHandQuantity !== 'number') {
+          changed = true;
+          const avail = Number(r.availableQuantity ?? 0);
+          const res = Number(r.reservedQuantity ?? 0);
+          return { ...r, onHandQuantity: avail + res };
+        }
+        return r;
+      });
+      if (changed) {
+        setItem(STORAGE_KEYS.INVENTORY, migratedInv);
+      }
+    }
+
+    // Backfill sellerFulfillments on existing orders
+    const ordRes = getItem<Array<Record<string, unknown>>>(STORAGE_KEYS.ORDERS, []);
+    if (ordRes.ok && Array.isArray(ordRes.data)) {
+      let changed = false;
+      const migratedOrders = ordRes.data.map((o) => {
+        if (!o.sellerFulfillments && Array.isArray(o.items)) {
+          changed = true;
+          const map: Record<string, unknown> = {};
+          const status = String(o.status ?? 'CONFIRMED');
+          const mappedStatus =
+            status === 'CANCELLED'
+              ? 'CANCELLED'
+              : ['DELIVERED', 'READY_FOR_PICKUP', 'ASSIGNED', 'PICKED_UP', 'OUT_FOR_DELIVERY'].includes(status)
+                ? 'READY'
+                : ['PROCESSING', 'PICKING', 'PACKING'].includes(status)
+                  ? 'PREPARING'
+                  : status === 'ACCEPTED'
+                    ? 'ACCEPTED'
+                    : 'PENDING';
+          for (const item of o.items as Array<Record<string, unknown>>) {
+            const sid = String(item.sellerId ?? '');
+            if (!sid) continue;
+            const prev = map[sid] as { subtotal: number } | undefined;
+            map[sid] = {
+              sellerId: sid,
+              sellerName: String(item.sellerName ?? 'QuickMart Partner'),
+              status: mappedStatus,
+              subtotal: (prev?.subtotal ?? 0) + Number(item.lineTotal ?? 0),
+              updatedAt: String(o.updatedAt ?? o.createdAt ?? new Date().toISOString()),
+            };
+          }
+          return { ...o, sellerFulfillments: map };
+        }
+        return o;
+      });
+      if (changed) {
+        setItem(STORAGE_KEYS.ORDERS, migratedOrders);
+      }
+    }
+
     window.localStorage.setItem(STORAGE_KEYS.APP_VERSION, STORAGE_VERSION);
   }
 }

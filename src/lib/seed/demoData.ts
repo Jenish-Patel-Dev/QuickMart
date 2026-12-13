@@ -591,8 +591,9 @@ export const DEMO_INVENTORY: InventoryRecord[] = DEMO_PRODUCTS.map((p, idx) => (
   productId: p.id,
   sellerId: p.sellerId,
   warehouseId: idx % 3 === 0 ? 'wh_2' : 'wh_1',
+  onHandQuantity: p.stock,
   availableQuantity: p.stock,
-  reservedQuantity: idx < 3 ? 2 : 0,
+  reservedQuantity: 0,
   reorderThreshold: 12,
   batchCode: `BTH-2612-${100 + idx}`,
   expiryDate:

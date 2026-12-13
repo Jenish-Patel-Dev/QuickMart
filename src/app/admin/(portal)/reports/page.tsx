@@ -20,15 +20,21 @@ type ReportTab = 'ORDERS' | 'SELLERS' | 'DELIVERY' | 'PAYMENTS';
 export default function AdminReportsPage() {
   const revision = useQuickMartStore((s) => s.revision);
   const [tab, setTab] = useState<ReportTab>('ORDERS');
+  const [days, setDays] = useState<number>(0);
   void revision;
 
-  const orders = orderService.getAll();
+  const cutoff = days > 0 ? Date.now() - days * 86400_000 : 0;
+  const orders = orderService
+    .getAll()
+    .filter((o) => !cutoff || new Date(o.createdAt).getTime() >= cutoff);
   const sellers = sellerService.getAll();
   const riders = deliveryService.getAll();
-  const payments = paymentService.getTransactions();
+  const payments = paymentService
+    .getTransactions()
+    .filter((p) => !cutoff || new Date(p.createdAt).getTime() >= cutoff);
 
-  const revSeries = analyticsService.getRevenueSeries();
-  const catPerf = analyticsService.getCategoryPerformance();
+  const revSeries = analyticsService.getRevenueSeries({ days });
+  const catPerf = analyticsService.getCategoryPerformance({ days });
 
   const handleExport = () => {
     if (tab === 'ORDERS') {
@@ -94,7 +100,14 @@ export default function AdminReportsPage() {
           </p>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="w-36">
+            <NeuSelect value={String(days)} onChange={(e) => setDays(Number(e.target.value))}>
+              <option value="0">All Time</option>
+              <option value="7">Last 7 Days</option>
+              <option value="30">Last 30 Days</option>
+            </NeuSelect>
+          </div>
           <div className="w-48">
             <NeuSelect value={tab} onChange={(e) => setTab(e.target.value as ReportTab)}>
               <option value="ORDERS">Orders Report</option>

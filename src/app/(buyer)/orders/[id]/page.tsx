@@ -1,7 +1,8 @@
 'use client';
 
-import { use, useState } from 'react';
+import { useState } from 'react';
 import Link from 'next/link';
+import { useParams } from 'next/navigation';
 import {
   ArrowLeft,
   CheckCircle2,
@@ -38,12 +39,9 @@ const TRACKING_STEPS: { label: string; statuses: OrderStatus[] }[] = [
   { label: 'Delivered', statuses: ['DELIVERED'] },
 ];
 
-export default function BuyerOrderDetailPage({
-  params,
-}: {
-  params: Promise<{ id: string }>;
-}) {
-  const { id } = use(params);
+export default function BuyerOrderDetailPage() {
+  const params = useParams<{ id: string }>();
+  const id = String(params?.id ?? '');
   const hydrated = useQuickMartStore((s) => s.hydrated);
   const session = useQuickMartStore((s) => s.session);
   const revision = useQuickMartStore((s) => s.revision);
@@ -146,6 +144,11 @@ export default function BuyerOrderDetailPage({
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
+          <Link href="/tickets">
+            <NeuButton size="sm" variant="default">
+              Need Help?
+            </NeuButton>
+          </Link>
           <NeuButton size="sm" variant="default" onClick={() => setInvoiceOpen(true)}>
             <FileText className="h-4 w-4" /> Invoice
           </NeuButton>

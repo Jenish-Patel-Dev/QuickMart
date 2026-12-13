@@ -1,9 +1,9 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { Bell, Heart, LogOut, MapPin, Package, User } from 'lucide-react';
+import { Bell, Heart, LogOut, MapPin, MessageSquare, Package, User } from 'lucide-react';
 import { toast } from 'sonner';
 import { usersStorage } from '@/lib/storage';
 import { authService } from '@/services';
@@ -15,11 +15,23 @@ export default function BuyerAccountPage() {
   const router = useRouter();
   const hydrated = useQuickMartStore((s) => s.hydrated);
   const session = useQuickMartStore((s) => s.session);
+  const revision = useQuickMartStore((s) => s.revision);
   const refresh = useQuickMartStore((s) => s.refresh);
 
   const user = session ? usersStorage.findById(session.userId) : undefined;
   const [name, setName] = useState(user?.name ?? session?.name ?? '');
-  const [phone, setPhone] = useState(user?.phone ?? '+91 98765 43210');
+  const [phone, setPhone] = useState(user?.phone ?? '');
+
+  useEffect(() => {
+    const freshUser = session ? usersStorage.findById(session.userId) : undefined;
+    if (freshUser) {
+      setName(freshUser.name);
+      setPhone(freshUser.phone);
+    } else if (session) {
+      setName(session.name);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hydrated, revision, session?.userId]);
 
   if (!hydrated) {
     return <NeuSkeleton className="h-72 w-full rounded-[24px]" />;
@@ -115,6 +127,7 @@ export default function BuyerAccountPage() {
         <div className="md:col-span-5 space-y-3">
           {[
             { href: '/orders', label: 'My Orders & Tracking', icon: <Package className="h-4 w-4" /> },
+            { href: '/tickets', label: 'Support Tickets & Replies', icon: <MessageSquare className="h-4 w-4" /> },
             { href: '/addresses', label: 'Saved Delivery Addresses', icon: <MapPin className="h-4 w-4" /> },
             { href: '/wishlist', label: 'My Wishlist', icon: <Heart className="h-4 w-4" /> },
             { href: '/notifications', label: 'Notifications', icon: <Bell className="h-4 w-4" /> },

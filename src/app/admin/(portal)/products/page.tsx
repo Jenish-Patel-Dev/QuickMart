@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { Check, Eye, EyeOff, Search, Trash2, X } from 'lucide-react';
+import { Check, Edit2, Eye, EyeOff, Search, Trash2, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { categoryService, productService, sellerService } from '@/services';
 import { formatINR } from '@/lib/utils/format';
@@ -11,8 +11,10 @@ import {
   NeuBadge,
   NeuButton,
   NeuInput,
+  NeuModal,
   NeuSelect,
   NeuTable,
+  NeuTextarea,
 } from '@/components/ui';
 import type { Product } from '@/types';
 
@@ -24,11 +26,23 @@ export default function AdminProductsPage() {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [deleteTarget, setDeleteTarget] = useState<Product | null>(null);
+  const [editing, setEditing] = useState<Product | null>(null);
+  const [editForm, setEditForm] = useState({
+    name: '',
+    brand: '',
+    categoryId: '',
+    unit: '',
+    mrp: 0,
+    sellingPrice: 0,
+    stock: 0,
+    description: '',
+  });
 
   void revision;
 
   const sellersMap = new Map(sellerService.getAll().map((s) => [s.id, s.storeName]));
-  const catsMap = new Map(categoryService.getAll().map((c) => [c.id, c.name]));
+  const categories = categoryService.getAll();
+  const catsMap = new Map(categories.map((c) => [c.id, c.name]));
 
   const products = productService.getAllRaw().filter((p) => {
     const q = search.trim().toLowerCase();
@@ -53,12 +67,42 @@ export default function AdminProductsPage() {
     toast.success(approve ? 'Product approved and published to Buyer catalog!' : 'Product rejected');
   };
 
+  const openEdit = (p: Product) => {
+    setEditing(p);
+    setEditForm({
+      name: p.name,
+      brand: p.brand,
+      categoryId: p.categoryId,
+      unit: p.unit,
+      mrp: p.mrp,
+      sellingPrice: p.sellingPrice,
+      stock: p.stock,
+      description: p.description,
+    });
+  };
+
+  const handleEditSave = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editing) return;
+    const res = productService.updateProduct(editing.id, editForm, undefined, {
+      id: session?.userId ?? 'usr_admin_1',
+      role: 'ADMIN',
+    });
+    if (!res.ok) {
+      toast.error(res.error ?? 'Update failed');
+      return;
+    }
+    setEditing(null);
+    refresh();
+    toast.success('Canonical product updated across Buyer, Seller & Warehouse!');
+  };
+
   return (
     <div className="space-y-6">
       <div>
         <h2 className="text-2xl font-extrabold text-[var(--qm-text)]">Platform Product Moderation</h2>
         <p className="text-sm text-[var(--qm-text-muted)]">
-          Approve seller submissions, toggle publication visibility, and manage catalog items.
+          Approve seller submissions, edit canonical product records, and control visibility.
         </p>
       </div>
 
@@ -125,7 +169,7 @@ export default function AdminProductsPage() {
             key: 'actions',
             header: 'Actions',
             render: (p) => (
-              <div className="flex items-center gap-1.5 justify-end">
+              <div className="flex items-center gap-1.5 justify-end flex-wrap">
                 {p.approvalStatus !== 'APPROVED' && (
                   <NeuButton size="sm" variant="primary" onClick={() => handleApprove(p.id, true)}>
                     <Check className="h-3.5 w-3.5" /> Approve
@@ -136,6 +180,9 @@ export default function AdminProductsPage() {
                     <X className="h-3.5 w-3.5" /> Reject
                   </NeuButton>
                 )}
+                <NeuButton size="sm" variant="secondary" onClick={() => openEdit(p)}>
+                  <Edit2 className="h-3.5 w-3.5" /> Edit
+                </NeuButton>
                 {p.approvalStatus === 'APPROVED' && (
                   <NeuButton
                     size="sm"
@@ -159,19 +206,97 @@ export default function AdminProductsPage() {
         ]}
       />
 
+      <NeuModal
+        open={Boolean(editing)}
+        onClose={() => setEditing(null)}
+        title={`Edit Product — ${editing?.name ?? ''}`}
+        size="lg"
+      >
+        <form onSubmit={handleEditSave} className="space-y-3.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+            <NeuInput
+              label="Product Name"
+              value={editForm.name}
+              onChange={(e) => setEditForm({ ...editForm, name: e.target.value })}
+              required
+            />
+            <NeuInput
+              label="Brand"
+              value={editForm.brand}
+              onChange={(e) => setEditForm({ ...editForm, brand: e.target.value })}
+              required
+            />
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+            <NeuSelect
+              label="Category"
+              value={editForm.categoryId}
+              onChange={(e) => setEditForm({ ...editForm, categoryId: e.target.value })}
+            >
+              {categories.map((c) => (
+                <option key={c.id} value={c.id}>{c.name}</option>
+              ))}
+            </NeuSelect>
+            <NeuInput
+              label="Unit"
+              value={editForm.unit}
+              onChange={(e) => setEditForm({ ...editForm, unit: e.target.value })}
+              required
+            />
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+            <NeuInput
+              label="MRP (₹)"
+              type="number"
+              value={editForm.mrp}
+              onChange={(e) => setEditForm({ ...editForm, mrp: Number(e.target.value) })}
+              required
+            />
+            <NeuInput
+              label="Selling Price (₹)"
+              type="number"
+              value={editForm.sellingPrice}
+              onChange={(e) => setEditForm({ ...editForm, sellingPrice: Number(e.target.value) })}
+              required
+            />
+            <NeuInput
+              label="Available Stock"
+              type="number"
+              min={0}
+              value={editForm.stock}
+              onChange={(e) => setEditForm({ ...editForm, stock: Number(e.target.value) })}
+              required
+            />
+          </div>
+          <NeuTextarea
+            label="Description"
+            value={editForm.description}
+            onChange={(e) => setEditForm({ ...editForm, description: e.target.value })}
+            required
+          />
+          <NeuButton type="submit" variant="primary" className="w-full">
+            Save Canonical Product
+          </NeuButton>
+        </form>
+      </NeuModal>
+
       <ConfirmDialog
         open={Boolean(deleteTarget)}
         onClose={() => setDeleteTarget(null)}
         onConfirm={() => {
           if (deleteTarget) {
-            productService.deleteProduct(deleteTarget.id);
+            const res = productService.deleteProduct(deleteTarget.id);
             refresh();
-            toast.success(`Deleted "${deleteTarget.name}"`);
+            toast.success(
+              res.archived
+                ? `Archived "${deleteTarget.name}" (preserved historical order references)`
+                : `Deleted "${deleteTarget.name}"`
+            );
           }
         }}
-        title="Delete Product"
-        message={`Remove "${deleteTarget?.name}" permanently from QuickMart?`}
-        confirmLabel="Delete"
+        title="Remove Product"
+        message={`Remove "${deleteTarget?.name}"? Products with existing orders will be archived cleanly so order history remains intact.`}
+        confirmLabel="Confirm"
       />
     </div>
   );

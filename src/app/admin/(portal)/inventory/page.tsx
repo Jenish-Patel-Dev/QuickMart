@@ -55,6 +55,12 @@ export default function AdminInventoryPage() {
           },
           { key: 'wh', header: 'Dark Store', render: (r) => whMap.get(r.warehouseId) ?? r.warehouseId },
           {
+            key: 'onhand',
+            header: 'On-Hand',
+            render: (r) => <span className="font-mono font-semibold">{r.onHandQuantity}</span>,
+          },
+          { key: 'res', header: 'Reserved', render: (r) => <span className="font-mono">{r.reservedQuantity}</span> },
+          {
             key: 'avail',
             header: 'Available',
             render: (r) => (
@@ -71,7 +77,6 @@ export default function AdminInventoryPage() {
               </NeuBadge>
             ),
           },
-          { key: 'res', header: 'Reserved', render: (r) => r.reservedQuantity },
           { key: 'min', header: 'Reorder Level', render: (r) => r.reorderThreshold },
         ]}
       />

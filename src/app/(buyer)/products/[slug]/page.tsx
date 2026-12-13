@@ -1,7 +1,8 @@
 'use client';
 
-import { use, useState } from 'react';
+import { useState } from 'react';
 import Link from 'next/link';
+import { useParams } from 'next/navigation';
 import {
   ArrowLeft,
   Heart,
@@ -28,12 +29,9 @@ import {
   NeuTextarea,
 } from '@/components/ui';
 
-export default function ProductDetailPage({
-  params,
-}: {
-  params: Promise<{ slug: string }>;
-}) {
-  const { slug } = use(params);
+export default function ProductDetailPage() {
+  const params = useParams<{ slug: string }>();
+  const slug = String(params?.slug ?? '');
   const hydrated = useQuickMartStore((s) => s.hydrated);
   const session = useQuickMartStore((s) => s.session);
   const cart = useQuickMartStore((s) => s.cart);

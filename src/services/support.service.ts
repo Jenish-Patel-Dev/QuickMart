@@ -2,9 +2,23 @@ import { generateId, ordersStorage, supportStorage, usersStorage } from '@/lib/s
 import { notificationService } from './notification.service';
 import type { SupportTicket, TicketPriority, TicketStatus, UserRole } from '@/types';
 
+function nextTicketNumber(): string {
+  const existing = supportStorage.getAll();
+  const maxNum = existing.reduce((max, t) => {
+    const match = /(\d+)$/.exec(t.ticketNumber);
+    const n = match ? Number(match[1]) : 3000;
+    return Number.isFinite(n) && n > max ? n : max;
+  }, 3000);
+  return `SUP-${maxNum + 1}`;
+}
+
 export const supportService = {
   getAll(): SupportTicket[] {
     return supportStorage.getAll();
+  },
+
+  getByCustomer(customerId: string): SupportTicket[] {
+    return supportStorage.getAll().filter((t) => t.customerId === customerId);
   },
 
   getById(id: string): SupportTicket | undefined {
@@ -24,11 +38,14 @@ export const supportService = {
     senderName: string;
   }): SupportTicket {
     const now = new Date().toISOString();
-    const existing = supportStorage.getAll();
     const order = input.orderId ? ordersStorage.findById(input.orderId) : undefined;
+    const defaultAgent = usersStorage
+      .getAll()
+      .find((u) => u.role === 'SUPPORT' && u.status === 'ACTIVE');
+
     const ticket: SupportTicket = {
       id: generateId('tkt'),
-      ticketNumber: `SUP-${3001 + existing.length}`,
+      ticketNumber: nextTicketNumber(),
       customerId: input.customerId,
       customerName: input.customerName,
       orderId: order?.id,
@@ -37,8 +54,8 @@ export const supportService = {
       category: input.category,
       priority: input.priority,
       status: 'OPEN',
-      assignedToId: 'usr_support_1',
-      assignedToName: 'Divya Iyer',
+      assignedToId: defaultAgent?.id,
+      assignedToName: defaultAgent?.name ?? 'Support Desk',
       messages: [
         {
           id: generateId('msg'),
@@ -102,7 +119,17 @@ export const supportService = {
         title: `Support Reply on ${updated.ticketNumber}`,
         message: input.message.trim().slice(0, 100),
         type: 'SUPPORT',
-        linkUrl: '/notifications',
+        linkUrl: '/tickets',
+      });
+    }
+
+    if (updated && input.senderRole === 'BUYER') {
+      notificationService.notify({
+        recipientRole: 'SUPPORT',
+        title: `Customer Reply on ${updated.ticketNumber}`,
+        message: `${input.senderName}: ${input.message.trim().slice(0, 90)}`,
+        type: 'SUPPORT',
+        linkUrl: '/support/tickets',
       });
     }
 

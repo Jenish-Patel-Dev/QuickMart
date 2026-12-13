@@ -31,6 +31,7 @@ export default function CartPage() {
   }
 
   const items = cartService.getDetailedItems();
+  const validation = cartService.validateCart();
   const totals = cartService.calculateTotals(session?.userId);
   const activeCoupons = couponService.getAll().filter((c) => c.isActive);
 
@@ -255,10 +256,25 @@ export default function CartPage() {
             </div>
 
             <Link href="/checkout" className="block pt-2">
-              <NeuButton variant="primary" size="lg" className="w-full">
+              <NeuButton
+                variant="primary"
+                size="lg"
+                disabled={!validation.valid}
+                className="w-full"
+              >
                 Proceed to Checkout <ArrowRight className="h-4 w-4" />
               </NeuButton>
             </Link>
+            {(validation.issues.length > 0 || validation.priceChangedNotices.length > 0) && (
+              <div className="rounded-[12px] bg-amber-500/10 border border-amber-500/30 p-3 space-y-1 text-xs text-amber-700 dark:text-amber-300">
+                {validation.issues.map((msg) => (
+                  <p key={msg} className="font-semibold">{msg}</p>
+                ))}
+                {validation.priceChangedNotices.map((msg) => (
+                  <p key={msg}>{msg}</p>
+                ))}
+              </div>
+            )}
           </NeuCard>
         </div>
       </div>
